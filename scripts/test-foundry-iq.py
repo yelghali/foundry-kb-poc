@@ -6,6 +6,7 @@ import json
 from pathlib import Path
 import sys
 import uuid
+from urllib.parse import urlsplit
 
 import requests
 from azure.ai.projects import AIProjectClient
@@ -36,6 +37,8 @@ def parse_payload(text: str, content_type: str, rpc_id: int = 1) -> dict:
 
 
 def tool_failure(payload: dict) -> object:
+    if payload.get("diagnostic_error"):
+        return payload["diagnostic_error"]
     if payload.get("error"):
         return payload["error"]
     result = payload.get("result", {})
@@ -65,10 +68,19 @@ def retrieval_tool_names(payload: dict) -> tuple[str, str]:
     return native[0], kb[0]
 
 
+def safe_tool(tool: dict) -> dict:
+    """Keep routing information, never embedded headers or authorization."""
+    keys = ("type", "server_label", "server_url", "project_connection_id",
+            "allowed_tools", "require_approval", "azure_ai_search")
+    return {key: tool[key] for key in keys if key in tool}
+
+
 class Diagnostics:
     def __init__(self, args: argparse.Namespace) -> None:
         self.args = args
-        self.credential = AzureCliCredential(process_timeout=60)
+        self.credential = AzureCliCredential(
+            process_timeout=60, subscription=getattr(args, "subscription", None),
+        )
         self.project = AIProjectClient(endpoint=args.project_endpoint, credential=self.credential)
         self.tokens = {
             scope: get_bearer_token_provider(self.credential, scope)
@@ -142,8 +154,131 @@ class Diagnostics:
                 raise ValueError("Agent returned without executing a retrieval tool")
             return {"http_status": raw.status_code, "payload": payload}
 
+    def portal(self) -> int:
+        """Inspect saved UI agent versions without creating any diagnostic resources."""
+        try:
+            for number, name in enumerate(self.args.agent_name, 1):
+                prefix = f"agent-{number}"
+                try:
+                    if self.args.agent_version:
+                        version = self.project.agents.get_version(
+                            agent_name=name, agent_version=self.args.agent_version,
+                        )
+                    else:
+                        version = next(iter(self.project.agents.list_versions(
+                            agent_name=name, limit=1, order="desc",
+                        )))
+                    definition = version.definition.as_dict()
+                    tools = [safe_tool(tool) for tool in definition.get("tools", [])]
+                    self.save(f"{prefix}-configuration", {
+                        "name": name, "version": version.version,
+                        "kind": definition.get("kind"), "model": definition.get("model"),
+                        "tools": tools,
+                        "note": "Saved version only; unsaved portal edits are not visible.",
+                    })
+                    self.results[f"{prefix}-configuration"] = True
+                    for index, tool in enumerate(tools, 1):
+                        label = f"{prefix}-tool-{index}"
+                        connection_ids = []
+                        if tool.get("project_connection_id"):
+                            connection_ids.append(tool["project_connection_id"])
+                        for item in tool.get("azure_ai_search", {}).get("indexes", []):
+                            if item.get("project_connection_id"):
+                                connection_ids.append(item["project_connection_id"])
+                        connections = {}
+                        for connection_id in connection_ids:
+                            connection_name = connection_id.rstrip("/").split("/")[-1]
+                            connection = self.project.connections.get(connection_name).as_dict()
+                            connections[connection_id] = connection
+                            self.save(f"{label}-connection-{connection_name}", {
+                                key: connection[key] for key in
+                                ("name", "id", "type", "target", "metadata") if key in connection
+                            } | {"auth_type": connection.get("credentials", {}).get("type")})
+                        if tool.get("type") == "mcp":
+                            url = tool.get("server_url", "")
+                            parts = urlsplit(url)
+                            if "/indexes/" in parts.path:
+                                self.results[f"{label}-endpoint"] = False
+                                self.save(f"{label}-endpoint-error", {
+                                    "error": "An index REST URL is not a KB MCP endpoint.", "url": url,
+                                })
+                            elif parts.hostname and parts.hostname.endswith(".search.windows.net"):
+                                rpc = lambda method, params: {
+                                    "jsonrpc": "2.0", "id": 1, "method": method, "params": params,
+                                }
+                                listing = self.probe(f"{label}-admin-mcp-list", lambda u=url: self.http(
+                                    u, "https://search.azure.com/.default", rpc("tools/list", {}),
+                                ))
+                                if listing and any(
+                                    t["name"] == "knowledge_base_retrieve"
+                                    for t in listing.get("result", {}).get("tools", [])
+                                ):
+                                    self.probe(f"{label}-admin-mcp-call", lambda u=url: self.http(
+                                        u, "https://search.azure.com/.default", rpc("tools/call", {
+                                            "name": "knowledge_base_retrieve",
+                                            "arguments": {"queries": [self.args.query]},
+                                        }),
+                                    ))
+                                if parts.path.endswith("/mcp"):
+                                    self.probe(f"{label}-admin-retrieve", lambda u=url: self.http(
+                                        u.replace("/mcp?", "/retrieve?"),
+                                        "https://search.azure.com/.default",
+                                        {"messages": [{"role": "user", "content": [
+                                            {"type": "text", "text": self.args.query},
+                                        ]}], "includeActivity": True},
+                                    ))
+                        for item in tool.get("azure_ai_search", {}).get("indexes", []):
+                            connection = connections.get(item.get("project_connection_id"), {})
+                            target = connection.get("target", "").rstrip("/")
+                            if target:
+                                self.probe(f"{label}-admin-index", lambda t=target, i=item: self.http(
+                                    f"{t}/indexes/{i['index_name']}/docs/search?api-version={self.args.api_version}",
+                                    "https://search.azure.com/.default",
+                                    {"search": self.args.query, "top": 3},
+                                ))
+                    selected_version = version.version
+                    def invoke() -> dict:
+                        with self.project.get_openai_client() as client:
+                            raw = client.responses.with_raw_response.create(
+                                input=self.args.query,
+                                extra_body={"agent_reference": {
+                                    "type": "agent_reference", "name": name, "version": selected_version,
+                                }},
+                                **({"tool_choice": "required"} if self.args.force_tool else {}),
+                            )
+                            payload = raw.http_response.json()
+                            retrieval_called = any(
+                                item.get("type") in ("mcp_call", "azure_ai_search_call")
+                                for item in payload.get("output", [])
+                            )
+                            self.save(f"{prefix}-execution", {
+                                "retrieval_called": retrieval_called,
+                                "note": "No retrieval call means the query did not test retrieval.",
+                            })
+                            if not retrieval_called and not tool_failure(payload):
+                                payload["diagnostic_error"] = (
+                                    "Agent did not execute retrieval; this response does not test the tool. "
+                                    "Use a retrieval-specific query or --force-tool as a separate experiment."
+                                )
+                            return {"http_status": raw.status_code,
+                                    "request_id": raw.headers.get("x-request-id"),
+                                    "payload": payload}
+                    self.probe(f"{prefix}-response", invoke)
+                except (AzureError, ValueError, StopIteration) as exc:
+                    self.results[f"{prefix}-configuration"] = False
+                    self.save(f"{prefix}-configuration-error", {"error": str(exc)})
+                    print(f"FAIL {prefix} configuration: {exc}", flush=True)
+            self.save("summary", self.results)
+            print(f"Evidence: {self.directory.resolve()}")
+            return 0 if self.results and all(self.results.values()) else 1
+        finally:
+            self.project.close()
+            self.credential.close()
+
     def run(self) -> int:
         args = self.args
+        if args.portal_agent:
+            return self.portal()
         search = args.search_endpoint.rstrip("/")
         version = args.api_version
         kb_url = f"{search}/knowledgebases/{args.knowledge_base}"
@@ -228,9 +363,15 @@ class Diagnostics:
 
 def main() -> int:
     parser = argparse.ArgumentParser(description=__doc__)
-    for name in ("project-endpoint", "search-endpoint", "index", "knowledge-base",
-                 "search-connection", "kb-connection", "query"):
+    for name in ("project-endpoint", "query"):
         parser.add_argument(f"--{name}", required=True)
+    for name in ("search-endpoint", "index", "knowledge-base", "search-connection", "kb-connection"):
+        parser.add_argument(f"--{name}")
+    parser.add_argument("--portal-agent", action="store_true",
+                        help="Read and invoke saved portal agents; creates no toolbox or other resources.")
+    parser.add_argument("--agent-version", help="Saved version shown in the portal; otherwise newest saved version.")
+    parser.add_argument("--force-tool", action="store_true", help="Require a tool call (changes default UI behavior).")
+    parser.add_argument("--subscription", help="Azure CLI subscription ID; does not change the default CLI account.")
     parser.add_argument("--api-version", default="2025-11-01-preview")
     parser.add_argument("--query-type", default="simple", choices=[
         "simple", "semantic", "vector", "vector_simple_hybrid", "vector_semantic_hybrid",
@@ -241,7 +382,14 @@ def main() -> int:
         Path(__file__).resolve().parents[1] / "artifacts"
         / f"diagnostics-{datetime.now(timezone.utc):%Y%m%dT%H%M%SZ}-{uuid.uuid4().hex[:6]}"
     ))
-    return Diagnostics(parser.parse_args()).run()
+    args = parser.parse_args()
+    if args.portal_agent:
+        if not args.agent_name:
+            parser.error("--portal-agent requires --agent-name")
+    elif not all((args.search_endpoint, args.index, args.knowledge_base,
+                  args.search_connection, args.kb_connection)):
+        parser.error("Without --portal-agent, supply Search endpoint, index, KB and both connections")
+    return Diagnostics(args).run()
 
 
 if __name__ == "__main__":

@@ -108,11 +108,75 @@ with local API-key authentication disabled on Search and Foundry.
 
 ### Standalone diagnostic for another environment
 
+#### Portal-created agent: no toolbox required
+
+For an agent configured in the Foundry portal, use `--portal-agent`. This mode
+**creates no toolbox, agent, connection, or role assignment**. It discovers the
+saved agent's native Search/MCP tools and referenced connections, calls their
+Search endpoints using the CLI user's token, and invokes the **same saved agent
+version** through Foundry. No manually supplied connection names are required.
+
+```bash
+bash scripts/test-foundry-iq.sh --portal-agent \
+  --project-endpoint "https://<foundry>.services.ai.azure.com/api/projects/<project>" \
+  --agent-name "<name-from-portal>" --agent-version "18" \
+  --query "Where are the mooring chains delivered? Cite sources."
+```
+
+PowerShell can call the identical engine:
+
+```powershell
+.\scripts\test-foundry-iq.ps1 --portal-agent `
+  --project-endpoint "https://<foundry>.services.ai.azure.com/api/projects/<project>" `
+  --agent-name "<name-from-portal>" --agent-version "18" `
+  --query "Where are the mooring chains delivered? Cite sources."
+```
+
+Both `.ps1` and `.sh` launchers accept the same `--flags`, use the shared Python
+engine, and preserve exit codes: 0 for passing probes, 1 for diagnostic failures,
+2 for invalid arguments. Both require the dependencies in `requirements.txt`.
+Failures print available errors and save JSON evidence; a generic service error
+may remain generic, so this is not a guarantee of backend trace visibility.
+
+Save changes in the portal first. Omit `--agent-version` to select the newest saved
+version (not necessarily the portal's currently selected version). This supports
+the current versioned Foundry agents API, not classic `asst_*` assistants.
+The invocation defaults to the agent's tool-choice behavior; `--force-tool` is
+an explicit separate test that requires a tool call. A completed answer without
+retrieval is reported as an inconclusive/failed retrieval probe, not proof it works.
+
+Use `--subscription <subscription-id>` to select the Azure CLI credential context
+without changing the machine's default subscription. This matters when multiple
+tenants are signed in; local admin/control-plane access does not automatically
+grant Foundry data-plane access.
+
+Evidence includes:
+- `agent-N-configuration.json`: selected version, model and tool routing (no
+  embedded authorization/header values or agent instructions).
+- `agent-N-tool-M-connection-*.json`: connection target, auth type and metadata,
+  without credential values.
+- `agent-N-tool-M-admin-*.json`: direct index, KB retrieve, MCP discovery/call.
+- `agent-N-response.json`: saved agent response/error and available request IDs.
+- `agent-N-execution.json`: whether a successful response actually called retrieval.
+
+These are real API calls to the saved portal configuration, not browser automation
+or the customer's original conversation. Session history/unsaved UI changes can
+therefore differ. Direct Search probes use the admin, while the saved agent uses
+its configured connection. A generic agent error can remain generic: this mode
+doesn't claim to expose service-side telemetry unavailable to the API.
+
+**Verified no-toolbox reproduction:** direct KB retrieve and KB MCP both passed,
+but the saved `diag-no-auth` agent returned HTTP 400 `tool_user_error`, reproducing
+the customer's symptom shape. Its known cause in this demo is missing MCP auth;
+that does not establish the customer's cause. The two healthy saved agents also
+passed, with actual retrieval calls confirmed. No customer resources were accessed.
+
 [scripts/test-foundry-iq.py](./scripts/test-foundry-iq.py) uses the **current
 `az login` identity** (the resource-creating administrator in this scenario).
 It does not use this repository's azd environment. It changes no RBAC, indexes,
 KBs, connections or existing agents. It creates a uniquely named diagnostic
-toolbox and deletes it afterwards; `--keep-toolbox` retains it for inspection.
+toolbox **only in the original mode without `--portal-agent`** and deletes it
+afterwards; `--keep-toolbox` retains it for inspection.
 Toolbox creation requires project tool-management permissions even for an
 administrator with control-plane Owner access.
 
