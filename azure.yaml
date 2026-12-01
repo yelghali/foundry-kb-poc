@@ -1,0 +1,10 @@
+name: foundry-kb-repro
+infra:
+  provider: terraform
+  path: infra
+hooks:
+  postprovision:
+    windows:
+      shell: pwsh
+      run: ./scripts/setup.ps1
+      interactive: false

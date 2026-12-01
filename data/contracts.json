@@ -1,0 +1,42 @@
+[
+  {
+    "id": "p87-psa-1", "documentName": "P87-PSA-DEMO", "title": "Synthetic PSA - Scope",
+    "sectionNumber": "1.1", "sourcePageStart": 1, "sourcePageEnd": 1,
+    "content": "SYNTHETIC DEMO, NOT A REAL CONTRACT. P87 PSA section 1.1: Seller supplies mooring chains and related equipment listed in Exhibit I. Buyer provides vessels for onward transport. This document contains no real customer terms."
+  },
+  {
+    "id": "p87-exhibit-233", "documentName": "Exhibit-I-DEMO", "title": "Transfer and delivery of mooring chains",
+    "sectionNumber": "2.3.3", "sourcePageStart": 12, "sourcePageEnd": 12,
+    "content": "SYNTHETIC DEMO. Exhibit I section 2.3.3: Seller shall make the mooring chains available for transfer at a port in Brazil designated by Buyer. Buyer provides vessels to transport the mooring chains from that port to the Unit. The port designation must be notified thirty days before the planned transfer."
+  },
+  {
+    "id": "p87-exhibit-236", "documentName": "Exhibit-I-DEMO", "title": "Seller installation support",
+    "sectionNumber": "2.3.6", "sourcePageStart": 13, "sourcePageEnd": 13,
+    "content": "SYNTHETIC DEMO. Exhibit I section 2.3.6: Seller provides installation support and handling accessories for the complete mooring package. Offshore support does not expressly redefine the transfer location in section 2.3.3."
+  },
+  {
+    "id": "p87-schedule-c", "documentName": "Schedule-C-DEMO", "title": "Delivery schedule ambiguity",
+    "sectionNumber": "5.2.29", "sourcePageStart": 24, "sourcePageEnd": 24,
+    "content": "SYNTHETIC DEMO. Schedule C section 5.2.29 describes the milestone as delivery of the mooring package at the Hull construction Site for milestone payment purposes. It does not say whether this milestone supersedes Exhibit I section 2.3.3's Brazil port transfer obligation. Read the precedence clause before concluding which controls."
+  },
+  {
+    "id": "p87-gtd-641", "documentName": "GTD-DEMO", "title": "Final hook-up and delivery",
+    "sectionNumber": "6.4.1", "sourcePageStart": 31, "sourcePageEnd": 31,
+    "content": "SYNTHETIC DEMO. GTD section 6.4.1: Delivery to Buyer includes a complete mooring system ready for offshore hook-up. Buyer can argue that this requires completeness beyond port handover. This clause does not name a geographic chain handover location."
+  },
+  {
+    "id": "p87-psa-9", "documentName": "P87-PSA-DEMO", "title": "Changes and notices",
+    "sectionNumber": "9.2", "sourcePageStart": 7, "sourcePageEnd": 7,
+    "content": "SYNTHETIC DEMO. PSA section 9.2: A Buyer-directed change to the agreed transport sequence or designated port after procurement may support a documented price or time adjustment. Seller must notify Buyer within ten days and demonstrate causation and actual impact. No automatic entitlement arises from a changed port alone."
+  },
+  {
+    "id": "p87-psa-3", "documentName": "P87-PSA-DEMO", "title": "Order of precedence",
+    "sectionNumber": "3.1", "sourcePageStart": 3, "sourcePageEnd": 3,
+    "content": "SYNTHETIC DEMO. PSA section 3.1: Signed amendments prevail over the PSA, then Exhibit I, then Schedule C, then GTD. Specific location clauses prevail over general descriptions unless an amendment expressly overrides them. No signed amendment is included in this demo knowledge base."
+  },
+  {
+    "id": "p87-exhibit-237", "documentName": "Exhibit-I-DEMO", "title": "Return logistics",
+    "sectionNumber": "2.3.7", "sourcePageStart": 14, "sourcePageEnd": 14,
+    "content": "SYNTHETIC DEMO. Exhibit I section 2.3.7: Buyer transports removed chains from the Unit to an agreed return port where Seller collects them. This separate return arrangement does not change initial delivery at the designated Brazil port."
+  }
+]

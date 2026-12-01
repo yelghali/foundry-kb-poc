@@ -1,0 +1,9 @@
+output "AZURE_RESOURCE_GROUP" { value = azurerm_resource_group.demo.name }
+output "AZURE_SEARCH_ENDPOINT" { value = "https://${azapi_resource.search.name}.search.windows.net" }
+output "AZURE_SEARCH_ID" { value = azapi_resource.search.id }
+output "AZURE_OPENAI_ENDPOINT" { value = "https://${azapi_resource.foundry.name}.openai.azure.com" }
+output "AZURE_AI_PROJECT_ENDPOINT" { value = "https://${azapi_resource.foundry.name}.services.ai.azure.com/api/projects/${azapi_resource.project.name}" }
+output "AZURE_AI_PROJECT_ID" { value = azapi_resource.project.id }
+output "AZURE_AI_PROJECT_PRINCIPAL_ID" { value = azapi_resource.project.identity[0].principal_id }
+output "AZURE_CONTAINER_REGISTRY_ENDPOINT" { value = azurerm_container_registry.demo.login_server }
+output "AZURE_CONTAINER_REGISTRY_NAME" { value = azurerm_container_registry.demo.name }
