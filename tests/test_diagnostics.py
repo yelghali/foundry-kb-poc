@@ -13,11 +13,42 @@ spec.loader.exec_module(diagnostics)
 
 
 class DiagnosticEvidenceTests(unittest.TestCase):
+    def test_advertised_query_length_is_not_silently_truncated(self):
+        listing = {"result": {"tools": [{
+            "name": "knowledge_base_retrieve", "inputSchema": {"properties": {
+                "query_variants": {"type": "array", "items": {"type": "string", "maxLength": 4}},
+            }},
+        }]}}
+        with self.assertRaisesRegex(ValueError, "maxLength=4"):
+            diagnostics.kb_arguments(listing, "long question")
+
+    def test_kb_arguments_follow_minimal_or_legacy_discovery(self):
+        for field in ("query_variants", "queries"):
+            listing = {"result": {"tools": [{
+                "name": "knowledge_base_retrieve",
+                "inputSchema": {"properties": {
+                    field: {"type": "array", "items": {"type": "string"}},
+                }, "required": [field]},
+            }]}}
+            self.assertEqual(diagnostics.kb_arguments(listing, "question"), {field: ["question"]})
+
+    def test_minimal_retrieve_retries_only_explicit_contract_error(self):
+        diag = diagnostics.Diagnostics.__new__(diagnostics.Diagnostics)
+        diag.args = SimpleNamespace(query="question")
+        diag.save = MagicMock()
+        diag.http = MagicMock(side_effect=[
+            {"http_status": 400, "payload": {"message": "Messages input not supported when 'minimal' reasoning effort is requested."}},
+            {"http_status": 200, "payload": {"response": []}},
+        ])
+        self.assertEqual(diag.retrieve("https://example/retrieve")["http_status"], 200)
+        self.assertEqual(diag.http.call_args.args[2]["intents"],
+                         [{"type": "semantic", "search": "question"}])
+
     def test_portal_mode_pins_saved_version_without_creating_resources(self):
         diag = diagnostics.Diagnostics.__new__(diagnostics.Diagnostics)
         diag.args = SimpleNamespace(
             agent_name=["ui-agent"], agent_version="18", query="retrieve contract",
-            force_tool=False,
+            force_tool=False, repeat=2, interval=0,
         )
         diag.project = MagicMock()
         diag.credential = MagicMock()
@@ -37,6 +68,10 @@ class DiagnosticEvidenceTests(unittest.TestCase):
         with tempfile.TemporaryDirectory() as directory:
             diag.directory = Path(directory)
             self.assertEqual(diag.portal(), 0)
+            self.assertTrue((diag.directory / "agent-1-attempt-1-response.json").exists())
+            self.assertTrue((diag.directory / "agent-1-attempt-2-response.json").exists())
+        self.assertEqual(client.responses.with_raw_response.create.call_count, 2)
+        diag.project.get_openai_client.assert_called_with(max_retries=0)
         kwargs = client.responses.with_raw_response.create.call_args.kwargs
         self.assertEqual(kwargs["extra_body"]["agent_reference"]["version"], "18")
         self.assertNotIn("tool_choice", kwargs)

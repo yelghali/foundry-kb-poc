@@ -138,6 +138,23 @@ engine, and preserve exit codes: 0 for passing probes, 1 for diagnostic failures
 Failures print available errors and save JSON evidence; a generic service error
 may remain generic, so this is not a guarantee of backend trace visibility.
 
+For intermittent failures, add `--repeat 5 --interval 2`. Each saved agent version
+is pinned for the whole run, each attempt creates a fresh response (no shared
+conversation), and the OpenAI client's automatic retries are disabled. Per-attempt
+files contain UTC start time, duration, available request IDs, response/error,
+tool arguments and whether retrieval actually executed. `agent-N-attempt-summary.json`
+counts passing/failing retrieval probes; **any failure keeps exit code 1**, even if
+a later attempt succeeds. Calls incur usage charges.
+
+Compare two separate runs:
+- `--query "Hello"` with default tool choice: a greeting with only `mcp_list_tools`
+  is explicitly not counted as successful retrieval.
+- A relevant document question with `--force-tool --repeat 5`: tests actual tool
+  execution. Forced tool choice is an isolation experiment, not identical UI behavior.
+
+Do not share raw evidence without review: it can contain customer documents and
+questions. No retry loop silently turns intermittent errors into a passing run.
+
 Save changes in the portal first. Omit `--agent-version` to select the newest saved
 version (not necessarily the portal's currently selected version). This supports
 the current versioned Foundry agents API, not classic `asst_*` assistants.
@@ -158,6 +175,12 @@ Evidence includes:
 - `agent-N-tool-M-admin-*.json`: direct index, KB retrieve, MCP discovery/call.
 - `agent-N-response.json`: saved agent response/error and available request IDs.
 - `agent-N-execution.json`: whether a successful response actually called retrieval.
+
+Portal mode builds KB MCP arguments from the advertised `inputSchema`, including
+`queries` and minimal-retrieval `query_variants` string arrays. If direct retrieve
+explicitly rejects `messages` for minimal reasoning, it preserves that response
+and retries with `intents: [{type: "semantic", search: "..."}]`. These contract
+errors from older diagnostic versions are not evidence of an RBAC failure.
 
 These are real API calls to the saved portal configuration, not browser automation
 or the customer's original conversation. Session history/unsaved UI changes can
@@ -425,6 +448,52 @@ isn't by itself evidence of a bug: the internal adapter should translate it.
 Only treat it as that failure if the actual downstream REST request is malformed.
 
 ## Costs and cleanup
+
+### Customer-shaped index reproduction
+
+`scripts/create-customer-repro.py` created a separate reproduction in the original
+demo subscription using synthetic contract data:
+
+- Index: `seap-schema-repro`
+- Knowledge source: `seap-schema-source`
+- KB: `seap-schema-kb`
+- Project connection: `seap-schema-mcp` (project managed identity)
+- Foundry agent: `seap-schema-agent`, version `1`
+
+It preserves the shared index's field attributes, 1536-dimensional retrievable
+vectors, semantic configuration without a default, and HNSW profile **without
+a vectorizer**. The KB knowledge source explicitly selects `seap-semantic-config`.
+Direct KB retrieval and the Foundry KB agent both passed live tests on
+December 2, 2026. Thus these index settings alone do not reproduce the customer's
+Foundry KB failure. The KB model/API/connection match this demo, not necessarily
+the customer's. The script refuses to overwrite an existing reproduction index.
+Evidence is saved locally under `artifacts/seap-schema-*.json`.
+
+#### Ada-002 customer follow-up
+
+Run `python scripts/create-customer-repro.py --ada` after deploying
+`text-embedding-ada-002` version 2 and `gpt-5-mini` in the demo account. This creates
+the separate `seap-ada-repro` index, `seap-ada-kb`, and `seap-ada-agent`. It uses
+1536-dimensional ada vectors, a matching query vectorizer, the customer-shaped
+fields/semantic configuration, and MCP API `2026-08-01-preview`. `--resume`
+explicitly permits updating this reproduction after a partial run.
+
+Live verification on December 2 passed: ada text-vector query, direct KB retrieve,
+schema-discovered MCP call, and gpt-5-mini agent with successful tool execution.
+Sending the old hardcoded `queries` reproduced the customer's exact
+`arguments.query_variants` error; using the discovered schema succeeded.
+This does not reproduce or explain their separate generic agent failure.
+The KB planner remains this demo's gpt-4.1-mini; the customer file KB activity
+showed gpt-5.4. The newer customer vectorizer JSON wasn't provided, so this is a
+functional ada-002 match, not a byte-for-byte clone of their updated index.
+
+Public research:
+- [github/gh-aw#79145](https://github.com/github/gh-aw/issues/79145) reports the
+  same `queries`/`query_variants` contract mismatch in a different connector.
+  It corroborates the diagnostic bug, not a proven Foundry portal defect.
+- [Knowledge retrieval quota report](https://learn.microsoft.com/en-us/answers/questions/6078329/every-knowledge-base-retrieve-call-fails-with-tool)
+  reports generic agent errors caused by hidden HTTP 402. The customer's supplied
+  successful retrieve response does not demonstrate quota exhaustion.
 
 Search Basic and ACR Basic accrue charges while provisioned. Model calls,
 semantic ranking beyond included allowances, hosted compute, and cross-region
